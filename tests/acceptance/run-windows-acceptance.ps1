@@ -61,7 +61,7 @@ $dataDir = "C:\ProgramData\NEXUS Guard"
 $vaultDir = "C:\NGTestVault"
 $vaultFile = Join-Path $vaultDir "secret.txt"
 $stdUser = "ng_stduser"
-$stdPass = "StdUser!2026#Test"
+$stdPass = "Kx9!mPq7#Rz4@W2"
 $adminPass = "NexusGuardAdmin!2026"
 
 $results = [ordered]@{
