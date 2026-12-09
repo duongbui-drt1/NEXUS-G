@@ -65,7 +65,7 @@
                   Target="[INSTALLFOLDER]NGTray.exe"
                   WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveProgramsFolder" On="uninstall" />
-        <RegistryValue Root="HKLM"
+        <RegistryValue Root="HKCU"
                        Key="Software\NEXUS GUARD"
                        Name="Installed"
                        Type="integer"

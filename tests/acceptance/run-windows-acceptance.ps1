@@ -84,12 +84,16 @@ try {
     $installedSvc = Join-Path $installDir "NGService.exe"
     $installedCli = Join-Path $installDir "ngctl.exe"
 
-    # Ensure clean Standard User (NOT in Administrators)
-    net user $stdUser /delete 2>$null | Out-Null
-    net user $stdUser $stdPass /add | Out-Null
-    Assert-True ($LASTEXITCODE -eq 0) "Created local Standard User '$stdUser'"
-    $adminMembers = (net localgroup Administrators) -join "`n"
-    Assert-True ($adminMembers -notmatch $stdUser) "'$stdUser' is strictly a Standard User (not Administrator)"
+    # Ensure clean Standard User (NOT in Administrators) using native LocalAccounts cmdlet
+    if (Get-LocalUser -Name $stdUser -ErrorAction SilentlyContinue) {
+        Remove-LocalUser -Name $stdUser
+    }
+    $stdSecPass = ConvertTo-SecureString $stdPass -AsPlainText -Force
+    New-LocalUser -Name $stdUser -Password $stdSecPass -FullName "NEXUS Guard Standard Test User" -PasswordNeverExpires | Out-Null
+    Add-LocalGroupMember -Group "Users" -Member $stdUser -ErrorAction SilentlyContinue
+    Assert-True ($null -ne (Get-LocalUser -Name $stdUser -ErrorAction SilentlyContinue)) "Created local Standard User '$stdUser'"
+    $adminMembers = @(Get-LocalGroupMember -Group "Administrators" | ForEach-Object { $_.Name })
+    Assert-True (-not ($adminMembers | Where-Object { $_ -like "*\$stdUser" })) "'$stdUser' is strictly a Standard User (not Administrator)"
 
     # Ensure compatibility check passes
     $compatJson = & $installedCli compat --enforce | Out-String
@@ -308,6 +312,6 @@ try {
     Get-Content $ReportOut
 } finally {
     # Cleanup disposable test user and temp vault
-    net user $stdUser /delete 2>$null | Out-Null
+    Remove-LocalUser -Name $stdUser -ErrorAction SilentlyContinue
     Remove-Item $vaultDir -Recurse -Force -ErrorAction SilentlyContinue
 }

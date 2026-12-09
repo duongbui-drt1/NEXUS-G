@@ -44,7 +44,11 @@ impl NamedPipeInstance {
     /// initial instance so `FILE_FLAG_FIRST_PIPE_INSTANCE` defeats pipe-squatting attacks.
     pub fn create_server(pipe_name: &str, first_instance: bool) -> WinResult<Self> {
         let name_w = to_wide_null(pipe_name);
-        let sddl_w = to_wide_null(PIPE_SDDL);
+        let pipe_sddl = match crate::win32::acl::lookup_service_virtual_account_sid() {
+            Some(svc_sid) => format!("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{svc_sid})(A;;GRGW;;;AU)"),
+            None => PIPE_SDDL.to_string(),
+        };
+        let sddl_w = to_wide_null(&pipe_sddl);
         let mut sd_ptr = PSECURITY_DESCRIPTOR::default();
 
         // SAFETY: Converting constant SDDL; freed by _sd_guard after CreateNamedPipeW returns.

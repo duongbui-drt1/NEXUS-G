@@ -393,13 +393,15 @@ fn run_command(args: &[String]) -> Result<(), (u8, String)> {
                     })?;
                     let paths = resolve_paths(sub_args);
                     let platform = ng_win::default_platform();
-                    std::fs::create_dir_all(&paths.data_dir).map_err(|e| (1, e.to_string()))?;
-                    std::fs::create_dir_all(paths.acl_backups_dir())
-                        .map_err(|e| (1, e.to_string()))?;
-                    let _ = platform.lock_directory_for_service(&paths.secrets_dir());
+                    // Install service first so SCM registers the NT SERVICE\NGService SID
                     platform
                         .install_and_harden_service(std::path::Path::new(bin))
                         .map_err(|e| (1, e.to_string()))?;
+                    std::fs::create_dir_all(&paths.data_dir).map_err(|e| (1, e.to_string()))?;
+                    std::fs::create_dir_all(paths.acl_backups_dir())
+                        .map_err(|e| (1, e.to_string()))?;
+                    let _ = platform.lock_directory_for_service(&paths.data_dir);
+                    let _ = platform.lock_directory_for_service(&paths.secrets_dir());
                     println!(
                         "{{\"installed\":true,\"service\":\"{}\",\"account\":\"{}\"}}",
                         ng_win::SERVICE_NAME,

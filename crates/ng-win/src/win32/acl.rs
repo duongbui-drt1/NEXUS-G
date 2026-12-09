@@ -461,9 +461,49 @@ pub fn restore_acl_snapshot(snapshot: &AclSnapshot) -> WinResult<()> {
     Ok(())
 }
 
-/// Locks a NEXUS GUARD internal directory (e.g. `C:\ProgramData\NEXUS Guard\secrets\`)
-/// with a protected DACL granting full control only to `SYSTEM` and `BUILTIN\Administrators`
-/// (and `NT SERVICE\NGService` when resolved).
+/// Resolves the local Virtual Account SID (`S-1-5-80-...`) for `NT SERVICE\NGService` if registered.
+pub fn lookup_service_virtual_account_sid() -> Option<String> {
+    use windows::Win32::Security::{LookupAccountNameW, SID_NAME_USE};
+    let account_w = to_wide_null(crate::SERVICE_VIRTUAL_ACCOUNT);
+    let mut sid_len = 0u32;
+    let mut dom_len = 0u32;
+    let mut sid_use = SID_NAME_USE(0);
+    // SAFETY: Probing buffer lengths for LookupAccountNameW.
+    let _ = unsafe {
+        LookupAccountNameW(
+            PCWSTR::null(),
+            PCWSTR(account_w.as_ptr()),
+            None,
+            &mut sid_len,
+            None,
+            &mut dom_len,
+            &mut sid_use,
+        )
+    };
+    if sid_len == 0 {
+        return None;
+    }
+    let mut sid_buf = vec![0u8; sid_len as usize];
+    let mut dom_buf = vec![0u16; dom_len.max(1) as usize];
+    // SAFETY: Buffers sized to sid_len / dom_len returned by LookupAccountNameW.
+    unsafe {
+        LookupAccountNameW(
+            PCWSTR::null(),
+            PCWSTR(account_w.as_ptr()),
+            Some(PSID(sid_buf.as_mut_ptr().cast())),
+            &mut sid_len,
+            Some(PWSTR(dom_buf.as_mut_ptr())),
+            &mut dom_len,
+            &mut sid_use,
+        )
+    }
+    .ok()?;
+    sid_to_string(PSID(sid_buf.as_mut_ptr().cast())).ok()
+}
+
+/// Locks a NEXUS GUARD internal directory (e.g. `C:\ProgramData\NEXUS Guard\` and `secrets\`)
+/// with a protected DACL granting full control only to `SYSTEM`, `BUILTIN\Administrators`,
+/// and `NT SERVICE\NGService` (excluding Standard Users completely).
 pub fn lock_directory_for_service(dir: &Path) -> WinResult<()> {
     std::fs::create_dir_all(dir).map_err(|e| {
         WinError::InvalidArgument(format!("failed creating {}: {e}", dir.display()))
@@ -473,9 +513,12 @@ pub fn lock_directory_for_service(dir: &Path) -> WinResult<()> {
     let dir_str = dir.to_string_lossy().to_string();
     let (handle, _, _, _) = open_verified_ntfs_handle(&dir_str, READ_CONTROL.0 | WRITE_DAC.0)?;
 
-    // Protected DACL: Full Access only to SYSTEM (SY) and Administrators (BA); Standard Users excluded.
-    let sddl = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
-    let sddl_w = to_wide_null(sddl);
+    // Protected DACL: Full Access only to SYSTEM (SY), Administrators (BA), and NT SERVICE\NGService SID.
+    let sddl = match lookup_service_virtual_account_sid() {
+        Some(svc_sid) => format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{svc_sid})"),
+        None => "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)".to_string(),
+    };
+    let sddl_w = to_wide_null(&sddl);
     let mut sd_ptr = PSECURITY_DESCRIPTOR::default();
     // SAFETY: Converting constant SDDL string into security descriptor; freed via _sd_guard.
     unsafe {
