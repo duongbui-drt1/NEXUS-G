@@ -16,5 +16,5 @@ $lines = foreach ($f in $files) {
 }
 
 $lines | Set-Content -Path $outFile -Encoding ASCII
-Write-Host "Wrote checksums to $outFile:"
+Write-Host "Wrote checksums to ${outFile}:"
 Get-Content $outFile

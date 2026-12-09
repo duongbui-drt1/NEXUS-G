@@ -12,6 +12,7 @@ $ErrorActionPreference = "Stop"
 
 Write-Host "=== Building NEXUS GUARD $Version (Windows x64) ===" -ForegroundColor Cyan
 cargo build --workspace --release
+if ($LASTEXITCODE -ne 0) { throw "cargo build --workspace --release failed with exit code $LASTEXITCODE" }
 
 $payloadDir = Join-Path $OutDir "payload"
 $trayDir = Join-Path $payloadDir "tray"
@@ -27,9 +28,11 @@ dotnet publish desktop/NGTray/NGTray.csproj `
     -p:PublishSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
     -o $trayDir
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish NGTray failed with exit code $LASTEXITCODE" }
 
 $payloadAbs = (Resolve-Path $payloadDir).Path
 dotnet build installer/NGSetup/NGSetup.wixproj -c Release -p:PayloadDir="$payloadAbs"
+if ($LASTEXITCODE -ne 0) { throw "dotnet build NGSetup.wixproj failed with exit code $LASTEXITCODE" }
 
 $msi = Get-ChildItem -Path installer/NGSetup/bin -Recurse -Filter "*.msi" | Select-Object -First 1
 if (-not $msi) {
