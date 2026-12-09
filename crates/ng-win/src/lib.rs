@@ -118,13 +118,59 @@ mod tests {
             .expect("inspect during");
         assert_ne!(during.dacl_sddl, before.dacl_sddl);
 
-        // Rollback exact original SDDL
+        // Rollback exact original SDDL (Windows may normalize D: -> D:AI on unprotected DACLs)
         platform
             .restore_acl_snapshot(&snaps[0])
             .expect("restore acl");
         let after = platform.inspect_path_acl(&path_str).expect("inspect after");
-        assert_eq!(after.dacl_sddl, before.dacl_sddl);
+        let norm = |s: &str| s.replace("D:AI(", "D:(");
+        assert_eq!(norm(&after.dacl_sddl), norm(&before.dacl_sddl));
+        assert!(
+            !after.dacl_sddl.contains("(D;"),
+            "Deny ACE must be completely removed after rollback: {}",
+            after.dacl_sddl
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_reparse_point_junction_is_rejected_to_prevent_toctou() {
+        let base = std::env::temp_dir().join(format!("ng_win_reparse_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let real_dir = base.join("real_target");
+        let junction_dir = base.join("evil_junction");
+        std::fs::create_dir_all(&real_dir).expect("create real_dir");
+
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &junction_dir.to_string_lossy(),
+                &real_dir.to_string_lossy(),
+            ])
+            .status()
+            .expect("mklink /J");
+        assert!(status.success(), "mklink /J failed");
+
+        let platform = default_platform();
+        let j_str = junction_dir.to_string_lossy().to_string();
+        assert!(
+            platform.inspect_path_acl(&j_str).is_err(),
+            "inspect_path_acl must reject directory junction reparse points"
+        );
+        assert!(
+            platform
+                .apply_deny_acl(&j_str, 0x0001_0000, false, false)
+                .is_err(),
+            "apply_deny_acl must reject directory junction reparse points"
+        );
+
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "rmdir", &j_str])
+            .status();
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

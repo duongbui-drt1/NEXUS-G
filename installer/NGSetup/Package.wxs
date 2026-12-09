@@ -1,0 +1,141 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="NEXUS GUARD 1.0"
+           Manufacturer="NEXUS GUARD"
+           Version="1.0.0.0"
+           UpgradeCode="7B2C5D88-2E14-4C91-9A3E-81C4D5F0B201"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <SummaryInformation Description="NEXUS GUARD 1.0 Local-First Windows Protection Software"
+                        Manufacturer="NEXUS GUARD" />
+
+    <!-- Enforce 64-bit Windows 10/11 minimum OS version -->
+    <Launch Condition="VersionNT64 &gt;= 603"
+            Message="NEXUS GUARD 1.0 requires 64-bit Windows 10 (22H2+) or Windows 11 x64." />
+
+    <!-- Safe additive upgrade preserving C:\ProgramData\NEXUS Guard\state.db & policies -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version of NEXUS GUARD is already installed."
+                  Schedule="afterInstallInitialize" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Optional properties for silent dual-authorized uninstall (or set NG_ADMIN_PASSWORD / NG_RECOVERY_KEY env) -->
+    <Property Id="NG_ADMIN_PASSWORD" Hidden="yes" Secure="yes" />
+    <Property Id="NG_RECOVERY_KEY" Hidden="yes" Secure="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="NEXUS GUARD" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="NEXUS GUARD" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="NEXUSDATADIR" Name="NEXUS Guard" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="CoreBinaries" Directory="INSTALLFOLDER">
+      <Component Id="CmpNGService" Guid="8E1A7A12-1D3C-4E12-B101-6A9D3F2A1001">
+        <File Id="FileNGService" Source="$(var.PayloadDir)\NGService.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpNgctl" Guid="8E1A7A12-1D3C-4E12-B101-6A9D3F2A1002">
+        <File Id="FileNgctl" Source="$(var.PayloadDir)\ngctl.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpTrayRegistry" Guid="8E1A7A12-1D3C-4E12-B101-6A9D3F2A1003">
+        <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run">
+          <RegistryValue Name="NEXUSGuardTray"
+                         Type="string"
+                         Value="&quot;[INSTALLFOLDER]NGTray.exe&quot;"
+                         KeyPath="yes" />
+        </RegistryKey>
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="TrayFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PayloadDir)\tray\**" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="Shortcuts" Directory="ApplicationProgramsFolder">
+      <Component Id="CmpStartMenuShortcut" Guid="8E1A7A12-1D3C-4E12-B101-6A9D3F2A1004">
+        <Shortcut Id="StartMenuNGTray"
+                  Name="NEXUS GUARD"
+                  Description="Manage NEXUS GUARD 1.0 Local Protection"
+                  Target="[INSTALLFOLDER]NGTray.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKLM"
+                       Key="Software\NEXUS GUARD"
+                       Name="Installed"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="NEXUS GUARD 1.0" Level="1">
+      <ComponentGroupRef Id="CoreBinaries" />
+      <ComponentGroupRef Id="TrayFiles" />
+      <ComponentGroupRef Id="Shortcuts" />
+    </Feature>
+
+    <!-- Custom Action 1: Install & Harden NGService (NT SERVICE\NGService Virtual Account + ACL + Failure Recovery) -->
+    <CustomAction Id="CaInstallHardenService"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]ngctl.exe&quot; service install --binary &quot;[INSTALLFOLDER]NGService.exe&quot; --data-dir &quot;[NEXUSDATADIR]&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+
+    <!-- Custom Action 2: Verify OS Compatibility via ngctl -->
+    <CustomAction Id="CaVerifyInstallCompat"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]ngctl.exe&quot; compat --enforce"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+
+    <!-- Custom Action 3: Start NGService via SCM -->
+    <CustomAction Id="CaStartService"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]sc.exe&quot; start NGService"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <!-- Custom Action 4: Rollback service registration if installation fails mid-way -->
+    <CustomAction Id="CaRollbackService"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]sc.exe&quot; delete NGService"
+                  Execute="rollback"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <!-- Custom Action 5: Dual-Authorized Uninstall Gate (Windows Admin UAC + NEXUS GUARD password/recovery key) -->
+    <CustomAction Id="CaDualAuthUninstall"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]ngctl.exe&quot; service uninstall --data-dir &quot;[NEXUSDATADIR]&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+
+    <InstallExecuteSequence>
+      <Custom Action="CaRollbackService"
+              Before="CaInstallHardenService"
+              Condition="NOT Installed" />
+      <Custom Action="CaVerifyInstallCompat"
+              After="InstallFiles"
+              Condition="NOT REMOVE" />
+      <Custom Action="CaInstallHardenService"
+              After="CaVerifyInstallCompat"
+              Condition="NOT REMOVE" />
+      <Custom Action="CaStartService"
+              After="CaInstallHardenService"
+              Condition="NOT REMOVE" />
+      <Custom Action="CaDualAuthUninstall"
+              Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

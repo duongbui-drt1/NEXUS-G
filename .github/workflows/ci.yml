@@ -14,7 +14,7 @@ env:
 
 jobs:
   rust-and-dotnet-windows:
-    name: Windows x64 Build & Test (Rust + .NET 10 WPF)
+    name: Windows x64 Build, Test & MSI Package
     runs-on: windows-latest
     steps:
       - name: Checkout repository (SHA-256 compatible)
@@ -51,13 +51,36 @@ jobs:
           ./target/release/NGService.exe --version
           ./target/release/NGService.exe --self-check
           ./target/release/ngctl.exe --version
+          ./target/release/ngctl.exe compat --enforce
 
-      - name: Build & test .NET 10 solution
+      - name: Build, test & publish .NET 10 WPF NGTray (self-contained offline win-x64)
         shell: pwsh
         run: |
-          dotnet build desktop/NGTray.Protocol/NGTray.Protocol.csproj -c Release
-          dotnet build desktop/NGTray/NGTray.csproj -c Release
+          dotnet build desktop/NEXUSGuard.sln -c Release
           dotnet test desktop/NGTray.Tests/NGTray.Tests.csproj -c Release --verbosity normal
+          dotnet publish desktop/NGTray/NGTray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist/payload/tray
+
+      - name: Stage payload & build WiX v5.0.2 NGSetup MSI
+        shell: pwsh
+        run: |
+          Copy-Item target/release/NGService.exe dist/payload/NGService.exe -Force
+          Copy-Item target/release/ngctl.exe dist/payload/ngctl.exe -Force
+          $payloadAbs = (Resolve-Path dist/payload).Path
+          dotnet build installer/NGSetup/NGSetup.wixproj -c Release -p:PayloadDir="$payloadAbs"
+          $msi = Get-ChildItem -Path installer/NGSetup/bin -Recurse -Filter "*.msi" | Select-Object -First 1
+          if (-not $msi) { throw "NGSetup MSI was not produced!" }
+          Write-Host "Built MSI: $($msi.FullName) ($($msi.Length) bytes)"
+          Copy-Item $msi.FullName dist/NGSetup-1.0.0-x64.msi -Force
+
+      - name: Upload Windows x64 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-guard-1.0.0-win-x64
+          path: |
+            target/release/NGService.exe
+            target/release/ngctl.exe
+            dist/payload/tray/NGTray.exe
+            dist/NGSetup-1.0.0-x64.msi
 
   cross-platform-core:
     name: Cross-Platform Core Unit Tests (Linux)
@@ -87,5 +110,5 @@ jobs:
       - name: Rust core tests
         run: cargo test --workspace
 
-      - name: .NET protocol tests
+      - name: .NET protocol & crypto interop tests
         run: dotnet test desktop/NGTray.Tests/NGTray.Tests.csproj -c Release

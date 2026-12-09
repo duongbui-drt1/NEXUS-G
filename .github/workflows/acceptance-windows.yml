@@ -1,0 +1,52 @@
+name: NEXUS GUARD Windows Acceptance & Benchmarks
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+
+jobs:
+  windows-acceptance:
+    name: Disposable Windows x64 VM Acceptance & Benchmarks
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository (SHA-256 compatible)
+        shell: bash
+        run: |
+          git clone -c core.autocrlf=false --depth=20 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git checkout "${GITHUB_SHA}"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build release binaries (NGService, ngctl, NGTray)
+        shell: pwsh
+        run: |
+          cargo build --workspace --release
+          dotnet publish desktop/NGTray/NGTray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist/tray
+
+      - name: Run 14-point Windows Acceptance & Benchmark Suite
+        shell: pwsh
+        run: |
+          ./tests/acceptance/run-windows-acceptance.ps1 `
+            -ServiceExe target/release/NGService.exe `
+            -CliExe target/release/ngctl.exe `
+            -TrayExe dist/tray/NGTray.exe `
+            -ReportOut dist/windows-acceptance-report.json
+
+      - name: Upload Acceptance & Benchmark Report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-acceptance-report
+          path: dist/windows-acceptance-report.json

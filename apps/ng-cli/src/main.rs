@@ -84,10 +84,15 @@ fn read_secret_from_env_or_flag(
     default_env: &str,
 ) -> Option<SecretString> {
     if let Some(val) = flag_value(args, flag_name) {
-        return Some(SecretString::new(val));
+        if !val.is_empty() {
+            return Some(SecretString::new(val));
+        }
     }
     let env_key = flag_value(args, env_flag).unwrap_or(default_env);
-    std::env::var(env_key).ok().map(SecretString::new)
+    std::env::var(env_key)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(SecretString::new)
 }
 
 fn parse_mode(raw: &str) -> Result<ProtectionMode, (u8, String)> {
