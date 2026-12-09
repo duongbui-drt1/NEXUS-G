@@ -15,18 +15,19 @@ use windows::Win32::Security::{
     LookupAccountNameW, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE,
 };
 use windows::Win32::System::Services::{
-    ChangeServiceConfig2W, ControlService, CreateServiceW, DeleteService, OpenSCManagerW,
-    OpenServiceW, QueryServiceConfigW, QueryServiceObjectSecurity, QueryServiceStatusEx,
-    RegisterServiceCtrlHandlerExW, SetServiceObjectSecurity, SetServiceStatus,
-    StartServiceCtrlDispatcherW, QUERY_SERVICE_CONFIGW, SC_ACTION, SC_ACTION_RESTART, SC_HANDLE,
-    SC_MANAGER_ALL_ACCESS, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_ACCEPT_PRESHUTDOWN,
-    SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START,
-    SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS,
-    SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO,
-    SERVICE_CONFIG_SERVICE_SID_INFO, SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_PRESHUTDOWN,
-    SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL,
-    SERVICE_FAILURE_ACTIONSW, SERVICE_FAILURE_ACTIONS_FLAG, SERVICE_QUERY_CONFIG,
-    SERVICE_QUERY_STATUS, SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING, SERVICE_SID_INFO,
+    ChangeServiceConfig2W, ChangeServiceConfigW, ControlService, CreateServiceW, DeleteService,
+    OpenSCManagerW, OpenServiceW, QueryServiceConfigW, QueryServiceObjectSecurity,
+    QueryServiceStatusEx, RegisterServiceCtrlHandlerExW, SetServiceObjectSecurity,
+    SetServiceStatus, StartServiceCtrlDispatcherW, QUERY_SERVICE_CONFIGW, SC_ACTION,
+    SC_ACTION_RESTART, SC_HANDLE, SC_MANAGER_ALL_ACCESS, SC_MANAGER_CONNECT,
+    SC_STATUS_PROCESS_INFO, SERVICE_ACCEPT_PRESHUTDOWN, SERVICE_ACCEPT_SHUTDOWN,
+    SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_CONFIG_DESCRIPTION,
+    SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG,
+    SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, SERVICE_CONFIG_SERVICE_SID_INFO,
+    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_PRESHUTDOWN, SERVICE_CONTROL_SHUTDOWN,
+    SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW,
+    SERVICE_FAILURE_ACTIONS_FLAG, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
+    SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING, SERVICE_SID_INFO,
     SERVICE_SID_TYPE_UNRESTRICTED, SERVICE_START_PENDING, SERVICE_STATUS,
     SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS, SERVICE_STOPPED,
     SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
@@ -163,7 +164,27 @@ pub fn install_and_harden_service(binary_path: &Path) -> WinResult<()> {
     // SAFETY: Trying to open existing service first for idempotent upgrade/repair; otherwise creating it.
     let svc =
         match unsafe { OpenServiceW(scm.raw(), PCWSTR(svc_name_w.as_ptr()), SERVICE_ALL_ACCESS) } {
-            Ok(existing) => OwnedScHandle(existing),
+            Ok(existing) => {
+                let handle = OwnedScHandle(existing);
+                // Ensure binary path, display name, start type, and Virtual Account stay synchronized on upgrade/repair.
+                // SAFETY: All wide strings remain valid for ChangeServiceConfigW.
+                let _ = unsafe {
+                    ChangeServiceConfigW(
+                        handle.raw(),
+                        SERVICE_WIN32_OWN_PROCESS,
+                        SERVICE_AUTO_START,
+                        SERVICE_ERROR_NORMAL,
+                        PCWSTR(bin_w.as_ptr()),
+                        PCWSTR::null(),
+                        None,
+                        PCWSTR::null(),
+                        PCWSTR(acct_w.as_ptr()),
+                        PCWSTR::null(),
+                        PCWSTR(disp_name_w.as_ptr()),
+                    )
+                };
+                handle
+            }
             Err(_) => {
                 // SAFETY: All wide strings are null-terminated UTF-16 valid across CreateServiceW.
                 // Note: Virtual Accounts (`NT SERVICE\<ServiceName>`) require lpPassword = NULL.

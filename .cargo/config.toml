@@ -1,0 +1,4 @@
+[target.x86_64-pc-windows-msvc]
+# Statically link the MSVC C runtime (/MT) so NGService.exe and ngctl.exe have zero
+# dependency on VCRUNTIME140.dll on clean Windows 10 22H2 / Windows 11 installations.
+rustflags = ["-C", "target-feature=+crt-static"]

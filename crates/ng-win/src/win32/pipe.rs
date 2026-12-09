@@ -336,10 +336,12 @@ fn extract_identity_from_token(
     .is_ok()
         && elev.TokenIsElevated != 0;
 
-    // 3. CheckTokenMembership against BUILTIN\Administrators (S-1-5-32-544)
-    let admins_w = to_wide_null(BUILTIN_ADMINS_SID);
-    let mut admins_sid = PSID::default();
-    let is_windows_admin =
+    // 3. CheckTokenMembership against BUILTIN\Administrators (S-1-5-32-544) or NT AUTHORITY\SYSTEM (S-1-5-18)
+    let is_windows_admin = if sid.eq_ignore_ascii_case("S-1-5-18") {
+        true
+    } else {
+        let admins_w = to_wide_null(BUILTIN_ADMINS_SID);
+        let mut admins_sid = PSID::default();
         if unsafe { ConvertStringSidToSidW(PCWSTR(admins_w.as_ptr()), &mut admins_sid) }.is_ok() {
             let _sid_guard = OwnedLocalMem(admins_sid.0);
             let mut is_member = windows::core::BOOL(0);
@@ -360,7 +362,8 @@ fn extract_identity_from_token(
             }
         } else {
             false
-        };
+        }
+    };
 
     Ok(CallerIdentity {
         sid,

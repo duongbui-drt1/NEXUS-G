@@ -51,6 +51,9 @@
                          KeyPath="yes" />
         </RegistryKey>
       </Component>
+      <Component Id="CmpDataDir" Directory="NEXUSDATADIR" Guid="8E1A7A12-1D3C-4E12-B101-6A9D3F2A1005">
+        <CreateFolder />
+      </Component>
     </ComponentGroup>
 
     <ComponentGroup Id="TrayFiles" Directory="INSTALLFOLDER">
@@ -80,18 +83,27 @@
       <ComponentGroupRef Id="Shortcuts" />
     </Feature>
 
-    <!-- Custom Action 1: Install & Harden NGService (NT SERVICE\NGService Virtual Account + ACL + Failure Recovery) -->
-    <CustomAction Id="CaInstallHardenService"
-                  Directory="INSTALLFOLDER"
-                  ExeCommand="&quot;[INSTALLFOLDER]ngctl.exe&quot; service install --binary &quot;[INSTALLFOLDER]NGService.exe&quot; --data-dir &quot;[NEXUSDATADIR]&quot;"
+    <!-- Custom Action 0: Stop existing NGService cleanly before upgrade/repair overwrites binaries -->
+    <CustomAction Id="CaStopServiceBeforeUpgrade"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]sc.exe&quot; stop NGService"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <!-- Custom Action 1: Verify OS Compatibility via ngctl -->
+    <CustomAction Id="CaVerifyInstallCompat"
+                  FileRef="FileNgctl"
+                  ExeCommand="compat --enforce"
                   Execute="deferred"
                   Impersonate="no"
                   Return="check" />
 
-    <!-- Custom Action 2: Verify OS Compatibility via ngctl -->
-    <CustomAction Id="CaVerifyInstallCompat"
-                  Directory="INSTALLFOLDER"
-                  ExeCommand="&quot;[INSTALLFOLDER]ngctl.exe&quot; compat --enforce"
+    <!-- Custom Action 2: Install & Harden NGService (NT SERVICE\NGService Virtual Account + ACL + Failure Recovery) -->
+    <!-- Note: [NEXUSDATADIR]. prevents MSI's trailing backslash from escaping the closing quote in argv -->
+    <CustomAction Id="CaInstallHardenService"
+                  FileRef="FileNgctl"
+                  ExeCommand="service install --binary &quot;[INSTALLFOLDER]NGService.exe&quot; --data-dir &quot;[NEXUSDATADIR].&quot;"
                   Execute="deferred"
                   Impersonate="no"
                   Return="check" />
@@ -114,13 +126,17 @@
 
     <!-- Custom Action 5: Dual-Authorized Uninstall Gate (Windows Admin UAC + NEXUS GUARD password/recovery key) -->
     <CustomAction Id="CaDualAuthUninstall"
-                  Directory="INSTALLFOLDER"
-                  ExeCommand="&quot;[INSTALLFOLDER]ngctl.exe&quot; service uninstall --data-dir &quot;[NEXUSDATADIR]&quot;"
+                  FileRef="FileNgctl"
+                  ExeCommand="service uninstall --data-dir &quot;[NEXUSDATADIR].&quot; --password &quot;[NG_ADMIN_PASSWORD]&quot; --recovery-key &quot;[NG_RECOVERY_KEY]&quot;"
                   Execute="deferred"
                   Impersonate="no"
+                  HideTarget="yes"
                   Return="check" />
 
     <InstallExecuteSequence>
+      <Custom Action="CaStopServiceBeforeUpgrade"
+              Before="InstallFiles"
+              Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT (REMOVE=&quot;ALL&quot;)" />
       <Custom Action="CaRollbackService"
               Before="CaInstallHardenService"
               Condition="NOT Installed" />

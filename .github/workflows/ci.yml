@@ -72,6 +72,88 @@ jobs:
           Write-Host "Built MSI: $($msi.FullName) ($($msi.Length) bytes)"
           Copy-Item $msi.FullName dist/NGSetup-1.0.0-x64.msi -Force
 
+      - name: Verify Static CRT & End-to-End MSI Install / Dual-Auth Uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          # 1. Verify NGService.exe and ngctl.exe have zero VCRUNTIME140.dll runtime dependency
+          foreach ($bin in @("target/release/NGService.exe", "target/release/ngctl.exe")) {
+            $ascii = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($bin))
+            if ($ascii -match "VCRUNTIME140") {
+              throw "$bin still references VCRUNTIME140.dll! Static CRT (+crt-static) is required for clean Windows 10 22H2."
+            }
+            Write-Host "[PASS] $bin has zero VCRUNTIME140.dll dependency (static CRT)"
+          }
+
+          $msiAbs = (Resolve-Path "dist/NGSetup-1.0.0-x64.msi").Path
+          $installLog = Join-Path (Resolve-Path "dist").Path "msi-install.log"
+          $uninstDeniedLog = Join-Path (Resolve-Path "dist").Path "msi-uninst-denied.log"
+          $uninstOkLog = Join-Path (Resolve-Path "dist").Path "msi-uninst-ok.log"
+
+          # 2. Clean silent MSI installation
+          Write-Host "Running msiexec /i $msiAbs ..."
+          $pInstall = Start-Process "msiexec.exe" -ArgumentList @("/i", "`"$msiAbs`"", "/qn", "/l*v", "`"$installLog`"") -Wait -PassThru
+          if ($pInstall.ExitCode -ne 0) {
+            Write-Host "=== MSI INSTALL FAILED (ExitCode=$($pInstall.ExitCode)) ===" -ForegroundColor Red
+            Select-String -Path $installLog -Pattern "Error 1722|Return value 3|CaVerifyInstallCompat|CaInstallHardenService|MainEngineThread" | Select-Object -Last 40 | Out-Host
+            $ngLog = Join-Path $env:TEMP "nexus-guard-installer.log"
+            if (Test-Path $ngLog) { Get-Content $ngLog | Out-Host }
+            throw "MSI installation failed with exit code $($pInstall.ExitCode)"
+          }
+          Write-Host "[PASS] msiexec /i succeeded with exit code 0"
+
+          # 3. Verify installed binaries, NGService Running & encrypted IPC
+          $cli = "C:\Program Files\NEXUS GUARD\ngctl.exe"
+          foreach ($f in @("C:\Program Files\NEXUS GUARD\NGService.exe", $cli, "C:\Program Files\NEXUS GUARD\NGTray.exe")) {
+            if (-not (Test-Path $f)) { throw "Expected installed file missing: $f" }
+          }
+          $svc = Get-Service -Name "NGService"
+          $svc.WaitForStatus("Running", [TimeSpan]::FromSeconds(45))
+          Start-Sleep -Seconds 1
+          $statusJson = & $cli status | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Installed ngctl status failed: $statusJson" }
+          Write-Host "[PASS] Installed NGService is Running and responding over encrypted Named Pipe IPC"
+
+          # 4. Initialize admin password via IPC
+          $testPass = "MsiTestAdmin!2026"
+          $env:NG_ADMIN_PASSWORD = $testPass
+          & $cli init --via-ipc | Out-Null
+          Remove-Item Env:NG_ADMIN_PASSWORD
+          if ($LASTEXITCODE -ne 0) { throw "ngctl init --via-ipc failed" }
+          Write-Host "[PASS] Admin initialized via IPC on MSI-installed service"
+
+          # 5. Unauthorized MSI uninstall MUST fail and leave NGService Running
+          $pDenied = Start-Process "msiexec.exe" -ArgumentList @("/x", "`"$msiAbs`"", "/qn", "/l*v", "`"$uninstDeniedLog`"") -Wait -PassThru
+          if ($pDenied.ExitCode -eq 0) {
+            throw "SECURITY FAILURE: msiexec /x succeeded without NEXUS GUARD authorization!"
+          }
+          $svcAfter = Get-Service -Name "NGService"
+          if ($svcAfter.Status -ne "Running") {
+            throw "NGService stopped after unauthorized MSI uninstall attempt!"
+          }
+          Write-Host "[PASS] Unauthorized msiexec /x blocked (ExitCode=$($pDenied.ExitCode)); NGService remains Running"
+
+          # 6. Dual-authorized MSI uninstall MUST succeed and never log plaintext password
+          $pOk = Start-Process "msiexec.exe" -ArgumentList @("/x", "`"$msiAbs`"", "/qn", "NG_ADMIN_PASSWORD=`"$testPass`"", "/l*v", "`"$uninstOkLog`"") -Wait -PassThru
+          if ($pOk.ExitCode -ne 0) {
+            Write-Host "=== MSI DUAL-AUTH UNINSTALL FAILED (ExitCode=$($pOk.ExitCode)) ===" -ForegroundColor Red
+            Select-String -Path $uninstOkLog -Pattern "Error 1722|Return value 3|CaDualAuthUninstall" | Select-Object -Last 40 | Out-Host
+            $ngLog = Join-Path $env:TEMP "nexus-guard-installer.log"
+            if (Test-Path $ngLog) { Get-Content $ngLog | Out-Host }
+            throw "Dual-authorized MSI uninstall failed with exit code $($pOk.ExitCode)"
+          }
+          if (Get-Service -Name "NGService" -ErrorAction SilentlyContinue) {
+            throw "NGService still present in SCM after MSI uninstall!"
+          }
+          if (Test-Path "C:\Program Files\NEXUS GUARD\NGService.exe") {
+            throw "NGService.exe still present in Program Files after MSI uninstall!"
+          }
+          if (Select-String -Path $uninstOkLog -SimpleMatch $testPass -Quiet) {
+            throw "SECURITY FAILURE: Plaintext NG_ADMIN_PASSWORD leaked into MSI uninstall log!"
+          }
+          Write-Host "[PASS] Dual-authorized msiexec /x succeeded cleanly with zero password leakage in MSI log"
+
       - name: Upload Windows x64 Artifacts
         uses: actions/upload-artifact@v4
         with:

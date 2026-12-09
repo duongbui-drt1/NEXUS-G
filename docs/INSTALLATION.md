@@ -57,17 +57,15 @@ Uninstalling NEXUS GUARD requires **BOTH** elevated Windows Administrator privil
 
 ```powershell
 # Run from an elevated Administrator PowerShell prompt:
-$env:NG_ADMIN_PASSWORD = "<YourNexusGuardPassword>"
-msiexec /x NGSetup-1.0.0-x64.msi /qb
-Remove-Item Env:NG_ADMIN_PASSWORD
+msiexec /x NGSetup-1.0.0-x64.msi NG_ADMIN_PASSWORD="<YourNexusGuardPassword>" /qb
 ```
 
 Or using the 256-bit Recovery Key:
 
 ```powershell
-$env:NG_RECOVERY_KEY = "<XXXX-XXXX-...>"
-msiexec /x NGSetup-1.0.0-x64.msi /qb
-Remove-Item Env:NG_RECOVERY_KEY
+msiexec /x NGSetup-1.0.0-x64.msi NG_RECOVERY_KEY="<XXXX-XXXX-...>" /qb
 ```
+
+*(Both `NG_ADMIN_PASSWORD` and `NG_RECOVERY_KEY` are marked `Hidden="yes" Secure="yes"` in the MSI and `CaDualAuthUninstall` sets `HideTarget="yes"`, so credentials are masked in Windows Installer logs.)*
 
 If NEXUS GUARD credentials are missing or invalid, `CaDualAuthUninstall` aborts the uninstall immediately and leaves `NGService` and file protections intact. Upon valid dual authorization, all backed-up original NTFS ACLs are cleanly restored and `NGService` is unregistered.

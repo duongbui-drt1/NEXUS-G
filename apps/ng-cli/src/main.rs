@@ -119,13 +119,51 @@ fn parse_scope(raw: &str) -> Result<OperationScope, (u8, String)> {
     }
 }
 
+fn clean_cli_path(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Strip trailing `\.` or `/.` (used by MSI directory properties like `[NEXUSDATADIR].`
+    // to prevent a trailing backslash from escaping the closing quote in argv parsing).
+    let stripped = trimmed
+        .strip_suffix(r"\.")
+        .or_else(|| trimmed.strip_suffix("/."))
+        .unwrap_or(trimmed);
+    let cleaned = if stripped.len() > 3 {
+        stripped.trim_end_matches(['\\', '/'])
+    } else {
+        stripped
+    };
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(cleaned))
+    }
+}
+
+fn log_installer_error(context: &str, message: &str) {
+    let log_path = std::env::temp_dir().join("nexus-guard-installer.log");
+    let line = format!(
+        "[{}] {} failed: {}\n",
+        chrono::Utc::now().to_rfc3339(),
+        context,
+        message
+    );
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+}
+
 fn resolve_paths(args: &[String]) -> EnginePaths {
     let defaults = EnginePaths::production_default();
     let data_dir = flag_value(args, "--data-dir")
-        .map(PathBuf::from)
+        .and_then(clean_cli_path)
         .unwrap_or(defaults.data_dir);
     let install_dir = flag_value(args, "--install-dir")
-        .map(PathBuf::from)
+        .and_then(clean_cli_path)
         .unwrap_or(defaults.install_dir);
     EnginePaths::from_data_dir(data_dir, install_dir)
 }
@@ -145,10 +183,12 @@ fn run_command(args: &[String]) -> Result<(), (u8, String)> {
             let json = serde_json::to_string_pretty(&report).map_err(|e| (1, e.to_string()))?;
             println!("{json}");
             if has_flag(rest, "--enforce") && !report.is_supported {
-                return Err((
-                    10,
-                    "System failed NEXUS GUARD 1.0 compatibility gate".to_string(),
-                ));
+                let msg = format!(
+                    "System failed NEXUS GUARD 1.0 compatibility gate (os={}, arch={}, build={})",
+                    report.os_name, report.architecture, report.build_number
+                );
+                log_installer_error("compat --enforce", &msg);
+                return Err((10, msg));
             }
             Ok(())
         }
@@ -385,27 +425,43 @@ fn run_command(args: &[String]) -> Result<(), (u8, String)> {
             let sub_args = &rest[1..];
             match sub {
                 "install" => {
-                    let bin = flag_value(sub_args, "--binary").ok_or_else(|| {
-                        (
-                            2,
-                            "--binary <path-to-NGService.exe> is required".to_string(),
-                        )
+                    let bin_raw = flag_value(sub_args, "--binary").ok_or_else(|| {
+                        let msg = "--binary <path-to-NGService.exe> is required".to_string();
+                        log_installer_error("service install", &msg);
+                        (2, msg)
+                    })?;
+                    let bin = clean_cli_path(bin_raw).ok_or_else(|| {
+                        let msg = format!("Invalid --binary path `{bin_raw}`");
+                        log_installer_error("service install", &msg);
+                        (2, msg)
                     })?;
                     let paths = resolve_paths(sub_args);
                     let platform = ng_win::default_platform();
                     // Install service first so SCM registers the NT SERVICE\NGService SID
-                    platform
-                        .install_and_harden_service(std::path::Path::new(bin))
-                        .map_err(|e| (1, e.to_string()))?;
-                    std::fs::create_dir_all(&paths.data_dir).map_err(|e| (1, e.to_string()))?;
-                    std::fs::create_dir_all(paths.acl_backups_dir())
-                        .map_err(|e| (1, e.to_string()))?;
+                    platform.install_and_harden_service(&bin).map_err(|e| {
+                        let msg = e.to_string();
+                        log_installer_error("service install (SCM)", &msg);
+                        (1, msg)
+                    })?;
+                    for dir in [
+                        paths.data_dir.clone(),
+                        paths.acl_backups_dir(),
+                        paths.secrets_dir(),
+                        paths.data_dir.join("logs"),
+                    ] {
+                        std::fs::create_dir_all(&dir).map_err(|e| {
+                            let msg = format!("create_dir_all({}): {e}", dir.display());
+                            log_installer_error("service install (dirs)", &msg);
+                            (1, msg)
+                        })?;
+                    }
                     let _ = platform.lock_directory_for_service(&paths.data_dir);
                     let _ = platform.lock_directory_for_service(&paths.secrets_dir());
                     println!(
-                        "{{\"installed\":true,\"service\":\"{}\",\"account\":\"{}\"}}",
+                        "{{\"installed\":true,\"service\":\"{}\",\"account\":\"{}\",\"data_dir\":\"{}\"}}",
                         ng_win::SERVICE_NAME,
-                        ng_win::SERVICE_VIRTUAL_ACCOUNT
+                        ng_win::SERVICE_VIRTUAL_ACCOUNT,
+                        paths.data_dir.display()
                     );
                     Ok(())
                 }
@@ -448,7 +504,7 @@ fn run_command(args: &[String]) -> Result<(), (u8, String)> {
                     print_response(&resp)
                 }
                 "uninstall" => {
-                    // Enforce dual authorization unless explicit offline verified check passed
+                    // Enforce dual authorization whenever NEXUS GUARD admin credentials are initialized.
                     let p_name = flag_value(sub_args, "--pipe-name").unwrap_or(DEFAULT_PIPE_NAME);
                     let exp_own = flag_value(sub_args, "--expected-owner-sid");
                     let password = read_secret_from_env_or_flag(
@@ -464,48 +520,56 @@ fn run_command(args: &[String]) -> Result<(), (u8, String)> {
                         "NG_RECOVERY_KEY",
                     );
 
-                    // Must verify NEXUS GUARD credentials either via live IPC or local DB when service is stopped
-                    if password.is_none() && recovery_key.is_none() {
-                        return Err((
-                            4,
-                            "Uninstall denied: NEXUS GUARD administrator authorization is required."
-                                .to_string(),
-                        ));
-                    }
-
                     let paths = resolve_paths(sub_args);
                     let platform = ng_win::default_platform();
                     let caller = platform
                         .current_caller_identity()
                         .map_err(|e| (1, e.to_string()))?;
                     if !caller.is_elevated || !caller.is_windows_admin {
-                        return Err((
-                            4,
+                        let msg =
                             "Uninstall denied: elevated Windows Administrator privileges required."
-                                .to_string(),
-                        ));
+                                .to_string();
+                        log_installer_error("service uninstall", &msg);
+                        return Err((4, msg));
                     }
 
-                    // Try live IPC dual-auth first; if service is not running, verify directly against state.db
-                    let ipc_ok = ipc_with_grant(
-                        p_name,
-                        exp_own,
-                        password.clone(),
-                        recovery_key.clone(),
-                        OperationScope::UninstallAuthorize,
-                        IpcCommand::AuthorizeUninstall,
-                    )
-                    .map(|r| r.ok)
-                    .unwrap_or(false);
+                    // Determine whether NEXUS GUARD admin credentials have been configured.
+                    // Fail-safe: if state.db exists but cannot be opened, treat as initialized and require credentials.
+                    let is_initialized = if paths.db_path().exists() {
+                        GuardEngine::open(platform.clone(), paths.clone(), Argon2Config::default())
+                            .map(|e| e.is_initialized())
+                            .unwrap_or(true)
+                    } else {
+                        false
+                    };
 
-                    if !ipc_ok {
-                        let engine = GuardEngine::open(
-                            platform.clone(),
-                            paths.clone(),
-                            Argon2Config::default(),
+                    if is_initialized {
+                        if password.is_none() && recovery_key.is_none() {
+                            let msg = "Uninstall denied: NEXUS GUARD administrator authorization is required."
+                                .to_string();
+                            log_installer_error("service uninstall", &msg);
+                            return Err((4, msg));
+                        }
+
+                        // Try live IPC dual-auth first; if service is not running, verify directly against state.db
+                        let ipc_ok = ipc_with_grant(
+                            p_name,
+                            exp_own,
+                            password.clone(),
+                            recovery_key.clone(),
+                            OperationScope::UninstallAuthorize,
+                            IpcCommand::AuthorizeUninstall,
                         )
-                        .map_err(|e| (1, e.to_string()))?;
-                        if engine.is_initialized() {
+                        .map(|r| r.ok)
+                        .unwrap_or(false);
+
+                        if !ipc_ok {
+                            let engine = GuardEngine::open(
+                                platform.clone(),
+                                paths.clone(),
+                                Argon2Config::default(),
+                            )
+                            .map_err(|e| (1, e.to_string()))?;
                             engine
                                 .store()
                                 .verify_admin_credentials(
@@ -513,7 +577,11 @@ fn run_command(args: &[String]) -> Result<(), (u8, String)> {
                                     recovery_key.as_ref().map(|s| s.expose()),
                                     chrono::Utc::now(),
                                 )
-                                .map_err(|e| (4, format!("Uninstall authorization failed: {e}")))?;
+                                .map_err(|e| {
+                                    let msg = format!("Uninstall authorization failed: {e}");
+                                    log_installer_error("service uninstall", &msg);
+                                    (4, msg)
+                                })?;
                         }
                     }
 
@@ -523,9 +591,11 @@ fn run_command(args: &[String]) -> Result<(), (u8, String)> {
                     {
                         let _ = engine.recover_all_from_backup_files(&caller.sid);
                     }
-                    platform
-                        .uninstall_service()
-                        .map_err(|e| (1, e.to_string()))?;
+                    platform.uninstall_service().map_err(|e| {
+                        let msg = e.to_string();
+                        log_installer_error("service uninstall (SCM)", &msg);
+                        (1, msg)
+                    })?;
                     println!("{{\"uninstalled\":true}}");
                     Ok(())
                 }
@@ -756,4 +826,27 @@ fn ipc_with_grant(
     _command: IpcCommand,
 ) -> Result<IpcResponse, (u8, String)> {
     Err((6, "Named Pipe IPC client requires Windows".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_cli_path_handles_msi_trailing_dot_and_quotes() {
+        assert_eq!(
+            clean_cli_path(r"C:\ProgramData\NEXUS Guard\."),
+            Some(PathBuf::from(r"C:\ProgramData\NEXUS Guard"))
+        );
+        assert_eq!(
+            clean_cli_path("C:\\ProgramData\\NEXUS Guard\""),
+            Some(PathBuf::from(r"C:\ProgramData\NEXUS Guard"))
+        );
+        assert_eq!(
+            clean_cli_path(r"C:\ProgramData\NEXUS Guard\"),
+            Some(PathBuf::from(r"C:\ProgramData\NEXUS Guard"))
+        );
+        assert_eq!(clean_cli_path("   "), None);
+        assert_eq!(clean_cli_path("\"\""), None);
+    }
 }
