@@ -221,6 +221,7 @@ fn run_service_runtime(cfg: ServiceConfig, scm_stop_rx: Option<std::sync::mpsc::
         tracing::info!("NGService graceful shutdown initiated");
         stop.store(true, Ordering::SeqCst);
         bg_handle.abort();
+        engine.store().checkpoint_wal();
     });
 }
 

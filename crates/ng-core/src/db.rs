@@ -205,6 +205,16 @@ impl StateStore {
         self.degraded.load(Ordering::SeqCst)
     }
 
+    /// Flushes pending SQLite WAL frames into the main database file cleanly on shutdown.
+    pub fn checkpoint_wal(&self) {
+        if self.is_degraded() {
+            return;
+        }
+        if let Ok(conn) = self.lock_conn() {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+    }
+
     pub fn degraded_reason(&self) -> Option<String> {
         self.degraded_reason
             .lock()

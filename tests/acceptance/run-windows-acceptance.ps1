@@ -271,12 +271,16 @@ try {
     Write-Step "9. Testing Fail-Safe Database Corruption handling"
     $dbFile = Join-Path $dataDir "state.db"
     $dbBackup = Join-Path $env:TEMP "state_valid_backup.db"
+    $walBackup = Join-Path $env:TEMP "state_valid_backup.db-wal"
     Stop-Service -Name "NGService" -Force
+    (Get-Service -Name "NGService").WaitForStatus("Stopped", [TimeSpan]::FromSeconds(10))
     Copy-Item $dbFile $dbBackup -Force
+    if (Test-Path "$dbFile-wal") { Copy-Item "$dbFile-wal" $walBackup -Force }
     Set-Content -Path $dbFile -Value "CORRUPTED_BY_ACCEPTANCE_TEST" -NoNewline
     Remove-Item "$dbFile-wal", "$dbFile-shm" -Force -ErrorAction SilentlyContinue
 
     Start-Service -Name "NGService"
+    (Get-Service -Name "NGService").WaitForStatus("Running", [TimeSpan]::FromSeconds(10))
     Start-Sleep -Seconds 2
     $degRaw = & $installedCli status | Out-String
     $degObj = $degRaw | ConvertFrom-Json
@@ -285,11 +289,14 @@ try {
     Assert-True (Test-Path $vaultFile) "Protected file remained protected even while state.db was corrupted!"
     $results.tests["db_corruption_preserves_protection"] = "PASS"
 
-    # Restore valid DB before testing Recovery Key & Uninstall
+    # Restore valid DB (+ WAL if present) before testing Recovery Key & Uninstall
     Stop-Service -Name "NGService" -Force
+    (Get-Service -Name "NGService").WaitForStatus("Stopped", [TimeSpan]::FromSeconds(10))
     Copy-Item $dbBackup $dbFile -Force
-    Remove-Item $dbBackup -Force -ErrorAction SilentlyContinue
+    if (Test-Path $walBackup) { Copy-Item $walBackup "$dbFile-wal" -Force }
+    Remove-Item $dbBackup, $walBackup -Force -ErrorAction SilentlyContinue
     Start-Service -Name "NGService"
+    (Get-Service -Name "NGService").WaitForStatus("Running", [TimeSpan]::FromSeconds(10))
     Start-Sleep -Seconds 2
 
     # 10. Acceptance Test: Recovery Key auth & Offline Recovery procedure
