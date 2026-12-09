@@ -578,14 +578,13 @@ dependencies = [
 name = "ng-cli"
 version = "1.0.0"
 dependencies = [
+ "chrono",
  "ng-core",
  "ng-engine",
  "ng-protocol",
  "ng-win",
  "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
+ "uuid",
  "zeroize",
 ]
 
@@ -605,7 +604,6 @@ dependencies = [
  "sha2",
  "subtle",
  "thiserror",
- "tracing",
  "uuid",
  "zeroize",
 ]
@@ -615,18 +613,12 @@ name = "ng-engine"
 version = "1.0.0"
 dependencies = [
  "chrono",
- "hex",
  "ng-core",
  "ng-protocol",
  "ng-win",
  "serde",
  "serde_json",
- "sha2",
- "thiserror",
- "tokio",
- "tracing",
  "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -643,7 +635,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
- "uuid",
  "zeroize",
 ]
 
@@ -668,10 +659,10 @@ dependencies = [
  "chrono",
  "hex",
  "ng-protocol",
+ "rand",
  "serde",
  "sha2",
  "thiserror",
- "tracing",
  "windows",
  "zeroize",
 ]
