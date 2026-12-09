@@ -646,10 +646,11 @@ dependencies = [
  "ng-engine",
  "ng-protocol",
  "ng-win",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
- "zeroize",
+ "uuid",
 ]
 
 [[package]]

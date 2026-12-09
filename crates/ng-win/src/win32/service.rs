@@ -159,6 +159,7 @@ pub fn install_and_harden_service(binary_path: &Path) -> WinResult<()> {
     let bin_cmd = format!("\"{}\"", binary_path.display());
     let bin_w = to_wide_null(&bin_cmd);
     let acct_w = to_wide_null(SERVICE_VIRTUAL_ACCOUNT);
+    let empty_pw_w = to_wide_null("");
 
     // SAFETY: Trying to open existing service first for idempotent upgrade/repair; otherwise creating it.
     let svc =
@@ -180,7 +181,7 @@ pub fn install_and_harden_service(binary_path: &Path) -> WinResult<()> {
                         None,
                         PCWSTR::null(),
                         PCWSTR(acct_w.as_ptr()),
-                        PCWSTR::null(),
+                        PCWSTR(empty_pw_w.as_ptr()),
                     )
                 }
                 .map_err(|e| map_windows_error("CreateServiceW", e))?;
