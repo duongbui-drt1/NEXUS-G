@@ -44,6 +44,10 @@ pub fn map_windows_error(api: &'static str, err: windows::core::Error) -> WinErr
 /// RAII wrapper for Win32 `HANDLE`.
 pub struct OwnedHandle(pub HANDLE);
 
+// SAFETY: Win32 kernel HANDLEs (pipes, files, events, tokens) represent process-wide kernel
+// objects and are safe to transfer exclusive ownership to another thread in the same process.
+unsafe impl Send for OwnedHandle {}
+
 impl OwnedHandle {
     pub fn raw(&self) -> HANDLE {
         self.0

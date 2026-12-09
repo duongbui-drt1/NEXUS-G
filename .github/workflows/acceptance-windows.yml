@@ -33,7 +33,9 @@ jobs:
         shell: pwsh
         run: |
           cargo build --workspace --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet publish desktop/NGTray/NGTray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist/tray
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run 14-point Windows Acceptance & Benchmark Suite
         shell: pwsh
