@@ -106,7 +106,23 @@ try {
     Assert-True ($LASTEXITCODE -eq 0) "ngctl service install & harden succeeded"
 
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    Start-Service -Name "NGService"
+    try {
+        Start-Service -Name "NGService"
+    } catch {
+        Write-Host "=== SCM START FAILURE DIAGNOSTICS ===" -ForegroundColor Yellow
+        sc.exe qc NGService
+        sc.exe qsidtype NGService
+        sc.exe qprivs NGService
+        icacls $dataDir
+        if (Test-Path "$dataDir\logs\startup-error.log") {
+            Write-Host "--- startup-error.log ---"
+            Get-Content "$dataDir\logs\startup-error.log"
+        }
+        Get-WinEvent -LogName System -MaxEvents 15 -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -like "*Service Control Manager*" } |
+            Format-List TimeCreated, Id, Message | Out-String | Write-Host
+        throw
+    }
     $svc = Get-Service -Name "NGService"
     $svc.WaitForStatus("Running", [TimeSpan]::FromSeconds(10))
     $sw.Stop()
