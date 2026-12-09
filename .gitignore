@@ -1,0 +1,34 @@
+# Build outputs
+/target/
+**/bin/
+**/obj/
+*.msi
+*.wixpdb
+*.cab
+/dist/
+/artifacts/
+
+# Local untracked sandbox database & secrets (NEVER COMMIT)
+/.local-sandbox/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.env
+.env.*
+*.key
+*.pfx
+*.p12
+*.snk
+*.cer
+*.crt
+
+# IDE / OS
+.DS_Store
+Thumbs.db
+.vs/
+.vscode/
+*.user
+*.suo
+*.log

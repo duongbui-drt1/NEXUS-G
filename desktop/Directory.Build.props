@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- Repository uses SHA-256 git object format; disable SourceLink SHA-1 revision queries for deterministic offline builds. -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

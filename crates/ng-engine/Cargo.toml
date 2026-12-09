@@ -1,0 +1,24 @@
+[package]
+name = "ng-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+hex.workspace = true
+ng-core = { path = "../ng-core" }
+ng-protocol = { path = "../ng-protocol" }
+ng-win = { path = "../ng-win" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true

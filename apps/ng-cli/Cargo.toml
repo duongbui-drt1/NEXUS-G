@@ -1,0 +1,24 @@
+[package]
+name = "ng-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ngctl"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+ng-core = { path = "../../crates/ng-core" }
+ng-engine = { path = "../../crates/ng-engine" }
+ng-protocol = { path = "../../crates/ng-protocol" }
+ng-win = { path = "../../crates/ng-win" }
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zeroize.workspace = true
