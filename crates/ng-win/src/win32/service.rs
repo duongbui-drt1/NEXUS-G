@@ -159,7 +159,6 @@ pub fn install_and_harden_service(binary_path: &Path) -> WinResult<()> {
     let bin_cmd = format!("\"{}\"", binary_path.display());
     let bin_w = to_wide_null(&bin_cmd);
     let acct_w = to_wide_null(SERVICE_VIRTUAL_ACCOUNT);
-    let empty_pw_w = to_wide_null("");
 
     // SAFETY: Trying to open existing service first for idempotent upgrade/repair; otherwise creating it.
     let svc =
@@ -167,6 +166,7 @@ pub fn install_and_harden_service(binary_path: &Path) -> WinResult<()> {
             Ok(existing) => OwnedScHandle(existing),
             Err(_) => {
                 // SAFETY: All wide strings are null-terminated UTF-16 valid across CreateServiceW.
+                // Note: Virtual Accounts (`NT SERVICE\<ServiceName>`) require lpPassword = NULL.
                 let created = unsafe {
                     CreateServiceW(
                         scm.raw(),
@@ -181,7 +181,7 @@ pub fn install_and_harden_service(binary_path: &Path) -> WinResult<()> {
                         None,
                         PCWSTR::null(),
                         PCWSTR(acct_w.as_ptr()),
-                        PCWSTR(empty_pw_w.as_ptr()),
+                        PCWSTR::null(),
                     )
                 }
                 .map_err(|e| map_windows_error("CreateServiceW", e))?;

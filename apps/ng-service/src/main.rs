@@ -337,10 +337,7 @@ fn handle_pipe_client(pipe: &ng_win::win32::pipe::NamedPipeInstance, engine: &Gu
     }
 
     // 4. Encrypted AES-256-GCM request/response loop
-    loop {
-        let Ok(raw_frame) = read_pipe_frame(pipe) else {
-            break;
-        };
+    while let Ok(raw_frame) = read_pipe_frame(pipe) {
         let Ok(env) = serde_json::from_slice::<EncryptedEnvelope>(&raw_frame) else {
             break;
         };
